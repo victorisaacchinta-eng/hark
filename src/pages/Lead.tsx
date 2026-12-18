@@ -3,6 +3,7 @@ import { updateStop, useNight, useNow, useStops, type Stop } from "../data";
 import { isOut, pace } from "../eta";
 import { lookOf, minutesSince, stateWords } from "../look";
 import { Star } from "../Star";
+import { Frame } from "../Goo";
 
 export function LeadPage({ id }: { id: string }) {
   const night = useNight(id);
@@ -61,6 +62,7 @@ export function LeadPage({ id }: { id: string }) {
         </p>
       </section>
 
+      <Frame cols={10} rows={12} className="now-frame">
       <section className="now" aria-live="polite">
         {current ? (
           <>
@@ -103,6 +105,7 @@ export function LeadPage({ id }: { id: string }) {
           </p>
         )}
       </section>
+      </Frame>
 
       <section aria-labelledby="list-title" className="list-wrap">
         <h2 id="list-title" className="section-title">

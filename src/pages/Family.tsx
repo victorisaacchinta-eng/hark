@@ -3,6 +3,7 @@ import { updateStop, useNight, useNow, useStops, type Stop } from "../data";
 import { clockAt, etaFor, humanMinutes } from "../eta";
 import { lookOf, stateWords } from "../look";
 import { Star } from "../Star";
+import { Frame } from "../Goo";
 import { Loading, NotFound } from "./Lead";
 
 const KEY = (nightId: string) => `hark:home:${nightId}`;
@@ -202,11 +203,13 @@ function MyHome({
   }
 
   return (
+    <Frame cols={10} rows={12} className="mine-frame">
     <section className={`mine mine--${look}`} aria-live="polite">
       <Star look={look} size={96} className="mine__star" />
       <p className="mine__who">{stop.family}</p>
       <h2 className="mine__headline">{headline}</h2>
       {detail && <p className="mine__detail">{detail}</p>}
     </section>
+    </Frame>
   );
 }

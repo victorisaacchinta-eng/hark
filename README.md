@@ -103,7 +103,9 @@ src/Star.tsx          the paper star and the garland, in SVG
 
 ## Design notes
 
-The look comes from a carol night on an Indian street, not from a template. Tar black road, the bone white of a photocopied carol sheet, the red kite paper of the hanging star, and the gold of the bulb inside it, used only for the home being sung to now. Type is Rozha One and Hind, both by the Indian Type Foundry, both with Devanagari, so Hindi and Telugu choirs can enter family names in their own script. The interface is built for one thumb on a phone in a dark lane: square, high contrast, large targets, no animation except a star lighting up when the choir arrives, and reduced motion is respected.
+The landing page follows an editorial system: white paper, black ink, very large uppercase Asul, Cabin for text and a handwritten accent. In place of photographs, every image is a generative "gooey grid" composition (random shapes in a grid, melted together by an SVG blur and alpha filter), adapted from an MIT-licensed template by instalanding.ai. Its palette is re-cut from a carol night: the red kite paper of the hanging star, the star's gold bulb, sodium-lamp amber, night navy and pine. App screens, such as the lead's console and the family's status, sit on the same goo mats.
+
+Each home on a round is drawn as the paper Christmas star that families in South India hang outside the door in December: outlined while the choir is on its way, lit gold while it is singing there, red once it has been. The phone screens are built for one thumb in a dark lane: square, high contrast, large targets, and the only animation a star lighting up when the choir arrives. Reduced motion is respected throughout.
 
 ## Honest limits and what comes next
 

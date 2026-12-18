@@ -4,6 +4,7 @@ import { ReadyPage } from "./pages/Ready";
 import { LeadPage } from "./pages/Lead";
 import { FamilyPage } from "./pages/Family";
 import { leadKeyFor, rememberLeadKey } from "./data";
+import { GooFilters } from "./Goo";
 
 /**
  * Hash routes, so links shared on WhatsApp work on any static host
@@ -28,6 +29,15 @@ function useRoute() {
 }
 
 export function App() {
+  return (
+    <>
+      <GooFilters />
+      <Routes />
+    </>
+  );
+}
+
+function Routes() {
   const route = useRoute();
   const page = route[0] as string | undefined;
   const id = route.length > 2 ? (route[1] as string) : undefined;
