@@ -4,16 +4,13 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "aws": "docker run --rm -it -p 4566:4566 localstack/localstack",
     "api": "node server/index.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --experimental-strip-types --test src/eta.test.ts",
-    "tables": "aws --endpoint-url=http://localhost:4566 --region ap-south-1 dynamodb scan --table-name hark-stops --output table --query \"Items[].{home:family.S,state:state.S,reply:reply.S}\""
+    "test": "node --experimental-strip-types --test src/eta.test.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.1193.0",
-    "@aws-sdk/lib-dynamodb": "^3.1193.0",
+    "@cedar-policy/cedar-wasm": "^4.16.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -175,7 +175,7 @@ export function CreatePage() {
       </section>
 
       <footer className="foot">
-        Built for Winter Hacks 2026. Rounds are stored in Amazon DynamoDB.
+        Built for Winter Hacks 2026. Every change is checked by Cedar, the open-source policy language from AWS.
       </footer>
     </main>
   );

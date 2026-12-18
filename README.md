@@ -5,7 +5,7 @@
 <h1 align="center">Hark</h1>
 
 <p align="center"><strong>Know when the carols reach your door.</strong><br/>
-A live tracker for Christmas carol rounds, with rounds stored in Amazon DynamoDB.</p>
+A live tracker for Christmas carol rounds, with every change checked by Cedar, the open-source policy language from AWS.</p>
 
 <p align="center">Winter Hacks 2026 · WeMakeDevs × AWS Builder Center</p>
 
@@ -41,53 +41,59 @@ The plan says fifteen minutes a home. Real rounds drift: a family insists on sna
 
 Hark records an arrival and a departure time for every home from the lead's two taps and measures the choir's real pace: minutes from the first arrival to the latest departure, divided by homes finished. Early in the night that measurement is blended with the plan (one home finished counts 50%, two count 67%, three count 75%), so one long first stop does not swing every family's estimate. Homes that replied *skip us tonight* are removed from everyone's queue. Time already spent at the current home is subtracted from its share. The logic lives in [`src/eta.ts`](src/eta.ts) and is covered by unit tests in [`src/eta.test.ts`](src/eta.test.ts).
 
-## Where AWS fits
+## Where AWS fits: Cedar decides who may do what
+
+A carol round is shared through a WhatsApp group, so the links travel. Without rules, anyone holding the family link could mark homes as sung, and any phone could answer "skip us tonight" for someone else's home. Hark puts those rules in [Cedar](https://www.cedarpolicy.com), the open-source authorization language from AWS (the same engine behind Amazon Verified Permissions), and asks Cedar before every write.
+
+The whole rulebook is [`policies/hark.cedar`](policies/hark.cedar), three policies a choir lead could read:
+
+| Policy | Rule |
+| --- | --- |
+| `lead-moves-the-round` | Only a phone that opened the lead link (which carries a secret key) may mark arrived, done, skipped or put back. |
+| `family-answers-for-own-home` | The first phone to answer for a home claims it. After that, no other phone can answer for that home. |
+| `no-replies-after-singing` | Once the choir is at a home or has sung there, its answer is history. A `forbid`, so it wins over any `permit`. |
 
 ```
- Choir lead's phone                         Families' phones
- ┌──────────────────┐                       ┌──────────────────┐
- │ "We have arrived"│                       │ "2 homes before  │
- │ "Done here"      │                       │  yours, ~35 min" │
- └────────┬─────────┘                       └────────▲─────────┘
-          │ PATCH /api/stops/:id                     │ GET every 3 s
-          ▼                                          │
- ┌───────────────────────────────────────────────────┴──────────┐
- │        Hark API  (Node, AWS SDK for JavaScript v3)           │
- └───────────────────────────────┬──────────────────────────────┘
-                                 ▼
-          Amazon DynamoDB (run locally in LocalStack)
-          hark-nights   key: id
-          hark-stops    key: nightId + position  (one Query = whole round)
+ Lead's phone ──┐                        ┌── Families' phones (read every 3 s)
+                │ PATCH /api/stops/:id   │
+                ▼                        │
+   ┌──────────────────────────────────────┴───┐
+   │  Hark API (Node)                          │
+   │  principal  Hark::Phone   (random id)     │──► cedar.isAuthorized(...)
+   │  action     MoveRound | Reply             │       │  policies/hark.cedar
+   │  resource   Hark::Stop  (round, claimedBy,│       ▼
+   │             state)                        │    ALLOW / DENY, with the
+   └───────────────────────────────────────────┘    policy that decided it
 ```
 
-- **Amazon DynamoDB** holds every round and every home. The `hark-stops` table is keyed by round and visiting order, so the whole round comes back from a single `Query`, already sorted. Arrival and departure times are written on the lead's taps and feed the ETA.
-- **AWS SDK for JavaScript v3** (`@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb`) is the only way the server talks to storage. The tables are created on first start.
-- **LocalStack** runs DynamoDB on my own machine, so Hark needs no AWS account. Pointing `DYNAMO_ENDPOINT` at real DynamoDB is the only change needed to move it to the cloud.
+Every decision is logged with the policy that made it:
+
+```
+cedar ALLOW Reply     phone 99b752 on "Kumar family"  (family-answers-for-own-home)
+cedar DENY  Reply     phone d9c6d6 on "Kumar family"  (no permit matched)
+cedar ALLOW MoveRound phone 10e8aa on "Joseph family"  (lead-moves-the-round)
+```
+
+Cedar runs inside the Node process through the official `@cedar-policy/cedar-wasm` package, so Hark needs no AWS account to run. Moving the same policies into Amazon Verified Permissions is the path to a hosted version.
 
 ## Run it yourself
 
-You need Node 20+ and Docker.
+You need Node 20+.
 
 ```bash
 npm install
-npm run aws     # terminal 1: LocalStack (DynamoDB) on :4566
-npm run api     # terminal 2: Hark API on :8787, creates the tables
-npm run dev     # terminal 3: the app on :5173, also open on phones on the same Wi-Fi
+npm run api     # terminal 1: Hark API on :8787 (rounds saved to data/hark.json)
+npm run dev     # terminal 2: the app on :5173, also reachable from phones on the same Wi-Fi
 npm test        # ETA unit tests
-```
-
-See what is in DynamoDB while the lead taps (needs the AWS CLI):
-
-```bash
-npm run tables
 ```
 
 ## Project layout
 
 ```
-server/index.mjs      API and DynamoDB access
+policies/hark.cedar   who may do what, in Cedar
+server/index.mjs      API, storage, and the Cedar check on every write
 src/eta.ts            pace and ETA logic, no dependencies
-src/data.ts           API client and polling hooks
+src/data.ts           API client, phone id, lead key, polling hooks
 src/pages/Create.tsx  plan a round
 src/pages/Ready.tsx   links to share, WhatsApp share
 src/pages/Lead.tsx    choir lead's console
@@ -101,14 +107,14 @@ The look comes from a carol night on an Indian street, not from a template. Tar 
 
 ## Honest limits and what comes next
 
-- **Runs on one machine for now.** Phones on the same Wi-Fi can use it. Going public means deploying the API to AWS Lambda behind API Gateway and switching the endpoint to real DynamoDB.
-- **Polling, not push.** Pages re-read the round every 3 seconds. Fine for a choir; AppSync subscriptions would be the step up.
-- **No sign-in yet.** Anyone with the lead link can move the round along. Next: Amazon Cognito for choir leads, while families still need no account.
+- **Runs on one machine for now.** Phones on the same Wi-Fi can use it. A hosted version would run the API on AWS Lambda, keep rounds in Amazon DynamoDB and move these same policies into Amazon Verified Permissions.
+- **Polling, not push.** Pages re-read the round every 3 seconds. Fine for a choir.
+- **A phone id is not a person.** Clearing the browser loses the claim on a home, and the lead key is only as private as the chat it is sent in. Good enough for a church choir, not for anything sensitive.
 - **Order is fixed.** The lead can skip and restore homes, but not reorder them mid-round.
 
 ## Built with
 
-React 19, Vite 6, TypeScript, Node, AWS SDK for JavaScript v3, Amazon DynamoDB, LocalStack.
+React 19, Vite 6, TypeScript, Node, Cedar (`@cedar-policy/cedar-wasm`).
 
 AI tools used, as the Winter Hacks rules ask: Claude (Anthropic) helped write code and copy. The idea, the problem and every product decision come from my own choir nights.
 

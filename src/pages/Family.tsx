@@ -30,6 +30,7 @@ export function FamilyPage({ id }: { id: string }) {
   const now = useNow(20000);
   const [mineId, setMineId] = useState<string | null>(() => readMine(id));
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (night === null) return <NotFound />;
   if (!night || !stops) return <Loading />;
@@ -46,9 +47,12 @@ export function FamilyPage({ id }: { id: string }) {
   async function reply(r: "ready" | "skip" | "none") {
     if (!mine) return;
     setSending(true);
+    setError(null);
     try {
       await updateStop(mine.id, { reply: r });
       refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That did not go through. Try again.");
     } finally {
       setSending(false);
     }
@@ -110,6 +114,11 @@ export function FamilyPage({ id }: { id: string }) {
           >
             Skip us tonight
           </button>
+          {error && (
+            <p className="form__error replies__error" role="alert">
+              {error}
+            </p>
+          )}
         </section>
       )}
 

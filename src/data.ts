@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 export interface Night {
   id: string;
+  isLead?: boolean;
   title: string;
   church?: string | null;
   startsAt?: string | null;
@@ -18,13 +19,46 @@ export interface Stop {
   reply?: "none" | "ready" | "skip" | null;
   arrivedAt?: string | null;
   leftAt?: string | null;
+  mine?: boolean;
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    ...init,
-    headers: { "content-type": "application/json" },
-  });
+function stored(key: string, make: () => string): string {
+  try {
+    const v = localStorage.getItem(key);
+    if (v) return v;
+    const n = make();
+    localStorage.setItem(key, n);
+    return n;
+  } catch {
+    return make();
+  }
+}
+
+/** A random id for this phone. Cedar decides what each phone may do. */
+const PHONE = stored("hark:phone", () => crypto.randomUUID().replaceAll("-", "").slice(0, 16));
+
+/** The lead key for a round, if this phone has opened the lead link. */
+export function leadKeyFor(nightId: string): string | null {
+  try {
+    return localStorage.getItem(`hark:lead:${nightId}`);
+  } catch {
+    return null;
+  }
+}
+
+export function rememberLeadKey(nightId: string, key: string) {
+  try {
+    localStorage.setItem(`hark:lead:${nightId}`, key);
+  } catch {
+    /* private mode */
+  }
+}
+
+async function api<T>(path: string, init?: RequestInit, nightId?: string): Promise<T> {
+  const headers: Record<string, string> = { "content-type": "application/json", "x-hark-phone": PHONE };
+  const key = nightId ? leadKeyFor(nightId) : null;
+  if (key) headers["x-hark-lead"] = key;
+  const res = await fetch(`/api${path}`, { ...init, headers });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `Request failed (${res.status})`);
   return res.json();
 }
@@ -33,7 +67,7 @@ export function useNight(id: string) {
   const [night, setNight] = useState<Night | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    api<Night>(`/nights/${id}`)
+    api<Night>(`/nights/${id}`, undefined, id)
       .then((n) => live && setNight(n))
       .catch(() => live && setNight(null));
     return () => {
@@ -50,7 +84,7 @@ export function useStops(nightId: string, everyMs = 3000) {
   useEffect(() => {
     let live = true;
     const load = () =>
-      api<Stop[]>(`/nights/${nightId}/stops`)
+      api<Stop[]>(`/nights/${nightId}/stops`, undefined, nightId)
         .then((s) => live && setStops([...s].sort((a, b) => a.position - b.position)))
         .catch(() => {});
     load();
@@ -64,7 +98,7 @@ export function useStops(nightId: string, everyMs = 3000) {
 }
 
 export function updateStop(id: string, change: Partial<Pick<Stop, "state" | "reply">>) {
-  return api<Stop>(`/stops/${id}`, { method: "PATCH", body: JSON.stringify(change) });
+  return api<Stop>(`/stops/${id}`, { method: "PATCH", body: JSON.stringify(change) }, id.split(".")[0]);
 }
 
 /** Re-render on an interval so ETAs and timers move without data changes. */
@@ -86,7 +120,11 @@ export interface NewRound {
 }
 
 export async function createRound(r: NewRound): Promise<string> {
-  const { id } = await api<{ id: string }>("/nights", { method: "POST", body: JSON.stringify(r) });
+  const { id, leadKey } = await api<{ id: string; leadKey: string }>("/nights", {
+    method: "POST",
+    body: JSON.stringify(r),
+  });
+  rememberLeadKey(id, leadKey);
   return id;
 }
 

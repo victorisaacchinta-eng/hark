@@ -62,9 +62,9 @@ export function ReadyPage({ id }: { id: string }) {
         <CopyRow
           label="For the choir lead"
           url={leadUrl}
-          note="This one moves the choir along. Share it only with the lead."
+          note="This one moves the choir along and carries a secret key. Share it only with the lead."
         />
-        <a className="button button--ghost" href={`#/lead/${id}`}>
+        <a className="button button--ghost" href={leadUrl.slice(leadUrl.indexOf("#"))}>
           Open the lead's console
         </a>
       </section>

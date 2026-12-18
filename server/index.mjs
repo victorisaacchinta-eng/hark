@@ -1,149 +1,180 @@
-// Hark API. A small Node server that keeps carol rounds in Amazon DynamoDB.
-// Locally it talks to DynamoDB running inside LocalStack (no AWS account needed);
-// point DYNAMO_ENDPOINT somewhere else to use real DynamoDB.
+// Hark API: a small Node server. Rounds are kept in a JSON file; every write
+// is checked against policies/hark.cedar by Cedar, the open-source policy
+// language from AWS (the engine behind Amazon Verified Permissions).
 
 import http from "node:http";
-import { randomUUID } from "node:crypto";
-import { DynamoDBClient, CreateTableCommand, DescribeTableCommand } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import * as cedar from "@cedar-policy/cedar-wasm/nodejs";
 
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.PORT ?? 8787);
-const ENDPOINT = process.env.DYNAMO_ENDPOINT ?? "http://localhost:4566";
-const NIGHTS = "hark-nights";
-const STOPS = "hark-stops";
+const DATA = process.env.HARK_DATA ?? path.join(ROOT, "data", "hark.json");
+const POLICY_TEXT = fs.readFileSync(path.join(ROOT, "policies", "hark.cedar"), "utf8");
 
-const db = DynamoDBDocumentClient.from(
-  new DynamoDBClient({
-    endpoint: ENDPOINT,
-    region: process.env.AWS_REGION ?? "ap-south-1",
-    credentials: { accessKeyId: "test", secretAccessKey: "test" },
-  }),
-  { marshallOptions: { removeUndefinedValues: true } },
+// Key each policy by its @id annotation, so decisions name the rule that fired.
+const POLICIES = Object.fromEntries(
+  POLICY_TEXT.split(/(?=@id\(")/)
+    .slice(1)
+    .map((block) => [block.match(/@id\("([^"]+)"\)/)[1], block.replace(/\/\/.*$/gm, "").trim()]),
 );
 
-async function ensureTable(name, key) {
-  try {
-    await db.send(new DescribeTableCommand({ TableName: name }));
-  } catch {
-    await db.send(
-      new CreateTableCommand({
-        TableName: name,
-        BillingMode: "PAY_PER_REQUEST",
-        AttributeDefinitions: key.map(([n, t]) => ({ AttributeName: n, AttributeType: t })),
-        KeySchema: key.map(([n], i) => ({ AttributeName: n, KeyType: i === 0 ? "HASH" : "RANGE" })),
-      }),
-    );
-    console.log(`created DynamoDB table ${name}`);
-  }
+// Fail fast on a broken policy file.
+const parsed = cedar.checkParsePolicySet({ staticPolicies: POLICIES });
+if (parsed.type !== "success") {
+  console.error("policies/hark.cedar does not parse:", JSON.stringify(parsed.errors, null, 2));
+  process.exit(1);
 }
 
-// One round = one Night item. Its homes live in the Stops table under the
-// round's id, sorted by visiting order, so one Query returns the whole round.
-await ensureTable(NIGHTS, [["id", "S"]]);
-await ensureTable(STOPS, [["nightId", "S"], ["position", "N"]]);
+/* ---------- storage ---------- */
+
+fs.mkdirSync(path.dirname(DATA), { recursive: true });
+const db = fs.existsSync(DATA) ? JSON.parse(fs.readFileSync(DATA, "utf8")) : { nights: {}, stops: {} };
+const save = () => fs.writeFileSync(DATA, JSON.stringify(db, null, 2));
+
+const publicNight = ({ leadKey, ...n }) => n;
+const publicStop = ({ claimedBy, ...s }) => ({ ...s, claimed: Boolean(claimedBy) });
+const stopsOf = (nightId) =>
+  Object.values(db.stops)
+    .filter((s) => s.nightId === nightId)
+    .sort((a, b) => a.position - b.position);
+
+/* ---------- authorization ---------- */
+
+function keyMatches(night, key) {
+  if (!night || typeof key !== "string") return false;
+  const a = Buffer.from(night.leadKey);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function authorize(phone, leadOf, action, stop) {
+  const answer = cedar.isAuthorized({
+    principal: { type: "Hark::Phone", id: phone },
+    action: { type: "Hark::Action", id: action },
+    resource: { type: "Hark::Stop", id: stop.id },
+    context: {},
+    policies: { staticPolicies: POLICIES },
+    entities: [
+      {
+        uid: { type: "Hark::Phone", id: phone },
+        attrs: { phone, leadOf: leadOf.map((id) => ({ __entity: { type: "Hark::Round", id } })) },
+        parents: [],
+      },
+      {
+        uid: { type: "Hark::Stop", id: stop.id },
+        attrs: {
+          round: { __entity: { type: "Hark::Round", id: stop.nightId } },
+          claimedBy: stop.claimedBy ?? "",
+          state: stop.state,
+        },
+        parents: [],
+      },
+      { uid: { type: "Hark::Round", id: stop.nightId }, attrs: {}, parents: [] },
+    ],
+  });
+  if (answer.type !== "success") {
+    console.error("cedar error", JSON.stringify(answer.errors));
+    return false;
+  }
+  const allow = answer.response.decision === "allow";
+  const why = answer.response.diagnostics.reason.join(", ") || "no permit matched";
+  console.log(`cedar ${allow ? "ALLOW" : "DENY "} ${action.padEnd(9)} phone ${phone.slice(0, 6)} on "${stop.family}"  (${why})`);
+  return allow;
+}
+
+/* ---------- routes ---------- */
 
 const STATES = new Set(["waiting", "singing", "sung", "skipped"]);
 const REPLIES = new Set(["none", "ready", "skip"]);
 const clip = (s, n = 80) => (typeof s === "string" ? s.trim().slice(0, n) : "");
 
-async function getStops(nightId) {
-  const out = await db.send(
-    new QueryCommand({
-      TableName: STOPS,
-      KeyConditionExpression: "nightId = :n",
-      ExpressionAttributeValues: { ":n": nightId },
-    }),
-  );
-  return (out.Items ?? []).map((s) => ({ ...s, id: `${s.nightId}.${s.position}` }));
-}
-
-async function createNight(body) {
+function createNight(body) {
   const homes = Array.isArray(body.homes) ? body.homes.slice(0, 200) : [];
   if (!clip(body.title) || homes.length === 0) return [400, { error: "A round needs a name and at least one home." }];
   const id = randomUUID().slice(0, 8);
-  await db.send(
-    new PutCommand({
-      TableName: NIGHTS,
-      Item: {
-        id,
-        title: clip(body.title),
-        church: clip(body.church) || null,
-        startsAt: typeof body.startsAt === "string" ? body.startsAt : null,
-        minutesPerHome: Math.max(3, Math.min(90, Number(body.minutesPerHome) || 15)),
-        createdAt: new Date().toISOString(),
-      },
-    }),
-  );
-  await Promise.all(
-    homes.map((h, i) =>
-      db.send(
-        new PutCommand({
-          TableName: STOPS,
-          Item: { nightId: id, position: i + 1, family: clip(h.family) || `Home ${i + 1}`, area: clip(h.area) || null, state: "waiting", reply: "none" },
-        }),
-      ),
-    ),
-  );
-  return [201, { id }];
+  const leadKey = randomUUID().replaceAll("-", "");
+  db.nights[id] = {
+    id,
+    leadKey,
+    title: clip(body.title),
+    church: clip(body.church) || null,
+    startsAt: typeof body.startsAt === "string" ? body.startsAt : null,
+    minutesPerHome: Math.max(3, Math.min(90, Number(body.minutesPerHome) || 15)),
+  };
+  homes.forEach((h, i) => {
+    const sid = `${id}.${i + 1}`;
+    db.stops[sid] = {
+      id: sid,
+      nightId: id,
+      position: i + 1,
+      family: clip(h.family) || `Home ${i + 1}`,
+      area: clip(h.area) || null,
+      state: "waiting",
+      reply: "none",
+      claimedBy: "",
+    };
+  });
+  save();
+  console.log(`round ${id} created with ${homes.length} homes`);
+  return [201, { id, leadKey }];
 }
 
-async function updateStop(stopId, body) {
-  const [nightId, pos] = stopId.split(".");
-  const sets = [];
-  const values = {};
-  const names = {};
+function updateStop(stopId, body, phone, leadKey) {
+  const stop = db.stops[stopId];
+  if (!stop) return [404, { error: "Home not found" }];
+  const night = db.nights[stop.nightId];
+  const leadOf = keyMatches(night, leadKey) ? [night.id] : [];
+
   if (STATES.has(body.state)) {
-    sets.push("#s = :s");
-    names["#s"] = "state";
-    values[":s"] = body.state;
-    if (body.state === "singing") (sets.push("arrivedAt = :a"), (values[":a"] = new Date().toISOString()));
-    if (body.state === "sung") (sets.push("leftAt = :l"), (values[":l"] = new Date().toISOString()));
+    if (!authorize(phone, leadOf, "MoveRound", stop)) return [403, { error: "Only the choir lead can move the round." }];
+    stop.state = body.state;
+    if (body.state === "singing") stop.arrivedAt = new Date().toISOString();
+    if (body.state === "sung") stop.leftAt = new Date().toISOString();
   }
-  if (REPLIES.has(body.reply)) (sets.push("reply = :r"), (values[":r"] = body.reply));
-  if (!nightId || !Number(pos) || sets.length === 0) return [400, { error: "Nothing to update." }];
-  const out = await db.send(
-    new UpdateCommand({
-      TableName: STOPS,
-      Key: { nightId, position: Number(pos) },
-      UpdateExpression: `SET ${sets.join(", ")}`,
-      ExpressionAttributeValues: values,
-      ExpressionAttributeNames: Object.keys(names).length ? names : undefined,
-      ConditionExpression: "attribute_exists(nightId)",
-      ReturnValues: "ALL_NEW",
-    }),
-  );
-  return [200, { ...out.Attributes, id: stopId }];
+  if (REPLIES.has(body.reply)) {
+    if (!authorize(phone, leadOf, "Reply", stop)) return [403, { error: "Another phone already answers for this home." }];
+    stop.reply = body.reply;
+    if (!stop.claimedBy) stop.claimedBy = phone;
+  }
+  save();
+  return [200, { ...publicStop(stop), mine: stop.claimedBy === phone }];
 }
 
-async function route(req, body) {
-  const parts = new URL(req.url, "http://x").pathname.split("/").filter(Boolean); // api, nights, :id, stops
+function route(req, body) {
+  const url = new URL(req.url, "http://x");
+  const parts = url.pathname.split("/").filter(Boolean); // api, nights, :id, stops
+  const phone = clip(req.headers["x-hark-phone"], 40) || "anonymous";
+  const leadKey = req.headers["x-hark-lead"];
   if (parts[0] !== "api") return [404, { error: "Not found" }];
   if (req.method === "POST" && parts[1] === "nights" && parts.length === 2) return createNight(body);
   if (req.method === "GET" && parts[1] === "nights" && parts[2]) {
-    const night = (await db.send(new GetCommand({ TableName: NIGHTS, Key: { id: parts[2] } }))).Item;
+    const night = db.nights[parts[2]];
     if (!night) return [404, { error: "Round not found" }];
-    if (parts[3] === "stops") return [200, await getStops(parts[2])];
-    return [200, night];
+    if (parts[3] === "stops")
+      return [200, stopsOf(night.id).map((s) => ({ ...publicStop(s), mine: s.claimedBy === phone }))];
+    return [200, { ...publicNight(night), isLead: keyMatches(night, leadKey) }];
   }
-  if (req.method === "PATCH" && parts[1] === "stops" && parts[2]) return updateStop(parts[2], body);
+  if (req.method === "PATCH" && parts[1] === "stops" && parts[2]) return updateStop(parts[2], body, phone, leadKey);
   return [404, { error: "Not found" }];
 }
 
 http
-  .createServer(async (req, res) => {
+  .createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => (raw += c));
-    req.on("end", async () => {
+    req.on("end", () => {
       let status = 500;
       let payload = { error: "Server error" };
       try {
-        [status, payload] = await route(req, raw ? JSON.parse(raw) : {});
+        [status, payload] = route(req, raw ? JSON.parse(raw) : {});
       } catch (e) {
-        if (e?.name === "ConditionalCheckFailedException") [status, payload] = [404, { error: "Home not found" }];
-        else console.error(e);
+        console.error(e);
       }
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(payload));
     });
   })
-  .listen(PORT, () => console.log(`Hark API on http://localhost:${PORT}, DynamoDB at ${ENDPOINT}`));
+  .listen(PORT, () => console.log(`Hark API on http://localhost:${PORT}, policies from policies/hark.cedar`));

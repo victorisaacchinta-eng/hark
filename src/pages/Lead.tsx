@@ -13,6 +13,7 @@ export function LeadPage({ id }: { id: string }) {
 
   if (night === null) return <NotFound />;
   if (!night || !stops) return <Loading />;
+  if (!night.isLead) return <NotLead id={id} />;
 
   const planned = night.minutesPerHome ?? 15;
   const p = pace(stops, planned);
@@ -27,8 +28,8 @@ export function LeadPage({ id }: { id: string }) {
     try {
       await fn();
       refresh();
-    } catch {
-      setError("That tap did not go through. Check the signal and try again.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That tap did not go through. Check the signal and try again.");
     } finally {
       setBusy(false);
     }
@@ -136,6 +137,19 @@ export function LeadPage({ id }: { id: string }) {
             ))}
         </ul>
       </section>
+    </main>
+  );
+}
+
+function NotLead({ id }: { id: string }) {
+  return (
+    <main className="page page--center">
+      <Star look="out" size={64} />
+      <h1 className="page-title">Only the choir lead can run this round.</h1>
+      <p className="lede">Open the lead link that was shown when the round was created. Families can follow along here.</p>
+      <a className="button button--ghost" href={`#/n/${id}`}>
+        Follow the round
+      </a>
     </main>
   );
 }

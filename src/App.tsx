@@ -3,6 +3,7 @@ import { CreatePage } from "./pages/Create";
 import { ReadyPage } from "./pages/Ready";
 import { LeadPage } from "./pages/Lead";
 import { FamilyPage } from "./pages/Family";
+import { leadKeyFor, rememberLeadKey } from "./data";
 
 /**
  * Hash routes, so links shared on WhatsApp work on any static host
@@ -22,17 +23,30 @@ function useRoute() {
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  return hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const [route, query = ""] = hash.replace(/^#\/?/, "").split("?");
+  return [...route.split("/").filter(Boolean), new URLSearchParams(query)] as const;
 }
 
 export function App() {
-  const [page, id] = useRoute();
+  const route = useRoute();
+  const page = route[0] as string | undefined;
+  const id = route.length > 2 ? (route[1] as string) : undefined;
+  const query = route[route.length - 1] as URLSearchParams;
   if (page === "ready" && id) return <ReadyPage id={id} />;
-  if (page === "lead" && id) return <LeadPage id={id} />;
+  if (page === "lead" && id) {
+    const k = query.get("k");
+    if (k) {
+      rememberLeadKey(id, k);
+      history.replaceState(null, "", `#/lead/${id}`);
+    }
+    return <LeadPage id={id} />;
+  }
   if (page === "n" && id) return <FamilyPage id={id} />;
   return <CreatePage />;
 }
 
 export function linkTo(kind: "lead" | "n" | "ready", id: string) {
-  return `${window.location.origin}${window.location.pathname}#/${kind}/${id}`;
+  const base = `${window.location.origin}${window.location.pathname}#/${kind}/${id}`;
+  const key = kind === "lead" ? leadKeyFor(id) : null;
+  return key ? `${base}?k=${key}` : base;
 }
