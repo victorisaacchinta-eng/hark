@@ -6,3 +6,4 @@ amplifyconfiguration*
 .npm
 .DS_Store
 *.log
+*.tsbuildinfo

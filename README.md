@@ -21,7 +21,7 @@ Two things go wrong on every one of those nights.
 
 **The choir walks to locked gates.** Plans change during the evening. A family steps out, an elderly member falls asleep, someone travels. The choir finds out only when it reaches a dark house, and the round loses ten minutes it never gets back.
 
-I sing in church choirs in Hyderabad and have been on both sides of this: waiting at home with no idea when the choir would come, and standing outside a locked gate at 11 pm.
+I sing in church choirs in Hyderabad, and this is what carol nights look like from inside the choir.
 
 ## What Hark does
 
