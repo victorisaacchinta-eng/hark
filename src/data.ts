@@ -34,8 +34,15 @@ function stored(key: string, make: () => string): string {
   }
 }
 
+/** 16 random hex characters. getRandomValues also works on plain http LAN addresses, unlike randomUUID. */
+function randomId() {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** A random id for this phone. Cedar decides what each phone may do. */
-const PHONE = stored("hark:phone", () => crypto.randomUUID().replaceAll("-", "").slice(0, 16));
+const PHONE = stored("hark:phone", randomId);
 
 /** The lead key for a round, if this phone has opened the lead link. */
 export function leadKeyFor(nightId: string): string | null {

@@ -15,7 +15,17 @@ function CopyRow({ label, url, note }: { label: string; url: string; note: strin
           type="button"
           className="button button--quiet"
           onClick={async () => {
-            await navigator.clipboard.writeText(url);
+            try {
+              await navigator.clipboard.writeText(url);
+            } catch {
+              // Clipboard API needs https; fall back to a hidden textarea on plain http.
+              const t = document.createElement("textarea");
+              t.value = url;
+              document.body.appendChild(t);
+              t.select();
+              document.execCommand("copy");
+              t.remove();
+            }
             setCopied(true);
             setTimeout(() => setCopied(false), 1800);
           }}
