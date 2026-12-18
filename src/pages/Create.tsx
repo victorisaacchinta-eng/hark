@@ -27,10 +27,15 @@ const TICKER = [
 
 const BIG = ["Open the gate", "Not on guesswork", "Every home counted", "Carols on time"];
 
+function localInput(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function tonightAt(hour: number) {
   const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:00`;
+  d.setHours(hour, 0, 0, 0);
+  return localInput(d);
 }
 
 function Arrow() {
@@ -67,6 +72,7 @@ export function CreatePage() {
   function fillSample() {
     setTitle("Christmas Eve carols");
     setChurch("Youth choir, Nagole");
+    setStartsAt(localInput(new Date())); // the sample round starts now
     setHomesText(SAMPLE_HOMES);
   }
 
