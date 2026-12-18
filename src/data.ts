@@ -1,50 +1,70 @@
 import { useEffect, useState } from "react";
-import { Amplify } from "aws-amplify";
-import { generateClient } from "aws-amplify/data";
-import type { Schema } from "../amplify/data/resource";
-import outputs from "../amplify_outputs.json";
 
-Amplify.configure(outputs);
+export interface Night {
+  id: string;
+  title: string;
+  church?: string | null;
+  startsAt?: string | null;
+  minutesPerHome?: number | null;
+}
 
-export const client = generateClient<Schema>();
+export interface Stop {
+  id: string;
+  nightId: string;
+  position: number;
+  family: string;
+  area?: string | null;
+  state?: "waiting" | "singing" | "sung" | "skipped" | null;
+  reply?: "none" | "ready" | "skip" | null;
+  arrivedAt?: string | null;
+  leftAt?: string | null;
+}
 
-export type Night = Schema["Night"]["type"];
-export type Stop = Schema["Stop"]["type"];
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    headers: { "content-type": "application/json" },
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `Request failed (${res.status})`);
+  return res.json();
+}
 
 export function useNight(id: string) {
   const [night, setNight] = useState<Night | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    client.models.Night.get({ id }).then(({ data }) => live && setNight(data ?? null));
-    const sub = client.models.Night.onUpdate({ filter: { id: { eq: id } } }).subscribe({
-      next: (n) => setNight(n),
-    });
+    api<Night>(`/nights/${id}`)
+      .then((n) => live && setNight(n))
+      .catch(() => live && setNight(null));
     return () => {
       live = false;
-      sub.unsubscribe();
     };
   }, [id]);
   return night;
 }
 
-/**
- * Live list of homes for a round. observeQuery loads the list, then keeps it
- * in sync through AppSync subscriptions, so the lead's tap shows up on every
- * family's phone within a second or two.
- */
-export function useStops(nightId: string) {
+/** The round's homes, re-read every few seconds so every phone stays current. */
+export function useStops(nightId: string, everyMs = 3000) {
   const [stops, setStops] = useState<Stop[] | undefined>(undefined);
-  const [synced, setSynced] = useState(false);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    const sub = client.models.Stop.observeQuery({ filter: { nightId: { eq: nightId } } }).subscribe({
-      next: ({ items, isSynced }) => {
-        setStops([...items].sort((a, b) => a.position - b.position));
-        setSynced(isSynced);
-      },
-    });
-    return () => sub.unsubscribe();
-  }, [nightId]);
-  return { stops, synced };
+    let live = true;
+    const load = () =>
+      api<Stop[]>(`/nights/${nightId}/stops`)
+        .then((s) => live && setStops([...s].sort((a, b) => a.position - b.position)))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, everyMs);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [nightId, everyMs, tick]);
+  return { stops, refresh: () => setTick((n) => n + 1) };
+}
+
+export function updateStop(id: string, change: Partial<Pick<Stop, "state" | "reply">>) {
+  return api<Stop>(`/stops/${id}`, { method: "PATCH", body: JSON.stringify(change) });
 }
 
 /** Re-render on an interval so ETAs and timers move without data changes. */
@@ -66,26 +86,8 @@ export interface NewRound {
 }
 
 export async function createRound(r: NewRound): Promise<string> {
-  const { data: night, errors } = await client.models.Night.create({
-    title: r.title,
-    church: r.church || null,
-    startsAt: r.startsAt,
-    minutesPerHome: r.minutesPerHome,
-  });
-  if (!night) throw new Error(errors?.[0]?.message ?? "Could not create the round");
-  await Promise.all(
-    r.homes.map((h, i) =>
-      client.models.Stop.create({
-        nightId: night.id,
-        position: i + 1,
-        family: h.family,
-        area: h.area || null,
-        state: "waiting",
-        reply: "none",
-      }),
-    ),
-  );
-  return night.id;
+  const { id } = await api<{ id: string }>("/nights", { method: "POST", body: JSON.stringify(r) });
+  return id;
 }
 
 /** "Joseph family, Nagole" per line. Commas after the first stay in the area. */

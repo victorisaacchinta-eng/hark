@@ -3,4 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  server: {
+    host: true, // reachable from phones on the same Wi-Fi
+    proxy: { "/api": "http://localhost:8787" },
+  },
 });

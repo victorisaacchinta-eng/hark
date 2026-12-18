@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { client, useNight, useNow, useStops, type Stop } from "../data";
+import { updateStop, useNight, useNow, useStops, type Stop } from "../data";
 import { clockAt, etaFor, humanMinutes } from "../eta";
 import { lookOf, stateWords } from "../look";
 import { Star } from "../Star";
@@ -26,7 +26,7 @@ function saveMine(nightId: string, stopId: string | null) {
 
 export function FamilyPage({ id }: { id: string }) {
   const night = useNight(id);
-  const { stops } = useStops(id);
+  const { stops, refresh } = useStops(id);
   const now = useNow(20000);
   const [mineId, setMineId] = useState<string | null>(() => readMine(id));
   const [sending, setSending] = useState(false);
@@ -47,7 +47,8 @@ export function FamilyPage({ id }: { id: string }) {
     if (!mine) return;
     setSending(true);
     try {
-      await client.models.Stop.update({ id: mine.id, reply: r });
+      await updateStop(mine.id, { reply: r });
+      refresh();
     } finally {
       setSending(false);
     }
@@ -141,7 +142,7 @@ export function FamilyPage({ id }: { id: string }) {
           })}
         </ul>
       </section>
-      <footer className="foot">Updates live. No need to refresh.</footer>
+      <footer className="foot">Updates every few seconds. No need to refresh.</footer>
     </main>
   );
 }

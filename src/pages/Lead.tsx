@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { client, useNight, useNow, useStops, type Stop } from "../data";
+import { updateStop, useNight, useNow, useStops, type Stop } from "../data";
 import { isOut, pace } from "../eta";
 import { lookOf, minutesSince, stateWords } from "../look";
 import { Star } from "../Star";
 
 export function LeadPage({ id }: { id: string }) {
   const night = useNight(id);
-  const { stops } = useStops(id);
+  const { stops, refresh } = useStops(id);
   const now = useNow(15000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +26,7 @@ export function LeadPage({ id }: { id: string }) {
     setError(null);
     try {
       await fn();
+      refresh();
     } catch {
       setError("That tap did not go through. Check the signal and try again.");
     } finally {
@@ -34,11 +35,11 @@ export function LeadPage({ id }: { id: string }) {
   }
 
   const arrive = (s: Stop) =>
-    run(() => client.models.Stop.update({ id: s.id, state: "singing", arrivedAt: new Date().toISOString() }));
+    run(() => updateStop(s.id, { state: "singing" }));
   const finish = (s: Stop) =>
-    run(() => client.models.Stop.update({ id: s.id, state: "sung", leftAt: new Date().toISOString() }));
-  const skip = (s: Stop) => run(() => client.models.Stop.update({ id: s.id, state: "skipped" }));
-  const undoSkip = (s: Stop) => run(() => client.models.Stop.update({ id: s.id, state: "waiting" }));
+    run(() => updateStop(s.id, { state: "sung" }));
+  const skip = (s: Stop) => run(() => updateStop(s.id, { state: "skipped" }));
+  const undoSkip = (s: Stop) => run(() => updateStop(s.id, { state: "waiting" }));
 
   return (
     <main className="page page--lead">

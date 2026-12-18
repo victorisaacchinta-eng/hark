@@ -5,7 +5,7 @@
 <h1 align="center">Hark</h1>
 
 <p align="center"><strong>Know when the carols reach your door.</strong><br/>
-A live tracker for Christmas carol rounds, built on AWS Amplify, AWS AppSync and Amazon DynamoDB.</p>
+A live tracker for Christmas carol rounds, with rounds stored in Amazon DynamoDB.</p>
 
 <p align="center">Winter Hacks 2026 · WeMakeDevs × AWS Builder Center</p>
 
@@ -49,57 +49,50 @@ Hark records an arrival and a departure time for every home from the lead's two 
  │ "We have arrived"│                       │ "2 homes before  │
  │ "Done here"      │                       │  yours, ~35 min" │
  └────────┬─────────┘                       └────────▲─────────┘
-          │ GraphQL mutation                         │ GraphQL subscription
-          ▼                                          │ (WebSocket, pushed)
+          │ PATCH /api/stops/:id                     │ GET every 3 s
+          ▼                                          │
  ┌───────────────────────────────────────────────────┴──────────┐
- │                AWS AppSync  (GraphQL API, API key auth)      │
+ │        Hark API  (Node, AWS SDK for JavaScript v3)           │
  └───────────────────────────────┬──────────────────────────────┘
                                  ▼
-             Amazon DynamoDB: Night table, Stop table
-             (Stop has a GSI on nightId + position)
-
- Frontend: React + Vite, built and hosted by AWS Amplify Hosting
- Backend: defined in TypeScript with Amplify Gen 2 (amplify/), deployed by the
-          same Amplify pipeline through AWS CloudFormation
+          Amazon DynamoDB (run locally in LocalStack)
+          hark-nights   key: id
+          hark-stops    key: nightId + position  (one Query = whole round)
 ```
 
-- **AWS Amplify Gen 2** defines the whole backend in TypeScript ([`amplify/data/resource.ts`](amplify/data/resource.ts)): two models, `Night` and `Stop`, with a secondary index for "all homes on this round, in order".
-- **AWS AppSync** serves the GraphQL API. Its real-time subscriptions are what make Hark work: when the lead taps *Done here*, every family's page updates within a couple of seconds without refreshing, on a phone held at a gate in the cold.
-- **Amazon DynamoDB** stores rounds and homes. Pay per request, so a choir that uses Hark for three nights a year costs effectively nothing.
-- **AWS Amplify Hosting** builds the backend and the frontend from this repository on every push ([`amplify.yml`](amplify.yml)) and serves the site over HTTPS on a CDN.
+- **Amazon DynamoDB** holds every round and every home. The `hark-stops` table is keyed by round and visiting order, so the whole round comes back from a single `Query`, already sorted. Arrival and departure times are written on the lead's taps and feed the ETA.
+- **AWS SDK for JavaScript v3** (`@aws-sdk/client-dynamodb`, `@aws-sdk/lib-dynamodb`) is the only way the server talks to storage. The tables are created on first start.
+- **LocalStack** runs DynamoDB on my own machine, so Hark needs no AWS account. Pointing `DYNAMO_ENDPOINT` at real DynamoDB is the only change needed to move it to the cloud.
 
 ## Run it yourself
 
-You need Node 20+ and an AWS account.
+You need Node 20+ and Docker.
 
 ```bash
 npm install
-npx ampx sandbox          # deploys a personal backend and writes amplify_outputs.json
-npm run dev               # http://localhost:5173
-npm test                  # ETA unit tests
+npm run aws     # terminal 1: LocalStack (DynamoDB) on :4566
+npm run api     # terminal 2: Hark API on :8787, creates the tables
+npm run dev     # terminal 3: the app on :5173, also open on phones on the same Wi-Fi
+npm test        # ETA unit tests
 ```
 
-To deploy: connect this repository in the AWS Amplify console. The included `amplify.yml` deploys the backend with `ampx pipeline-deploy` and then builds the site.
-
-To look at the screens with no AWS account at all, run the same app against an in-memory mock:
+See what is in DynamoDB while the lead taps (needs the AWS CLI):
 
 ```bash
-npx vite --config dev/vite.mock.config.ts
-# open /#/lead/demo and /#/n/demo for a round already in progress
+npm run tables
 ```
 
 ## Project layout
 
 ```
-amplify/              Amplify Gen 2 backend (data schema, backend entry)
+server/index.mjs      API and DynamoDB access
 src/eta.ts            pace and ETA logic, no dependencies
-src/data.ts           Amplify Data client and live hooks (observeQuery)
+src/data.ts           API client and polling hooks
 src/pages/Create.tsx  plan a round
 src/pages/Ready.tsx   links to share, WhatsApp share
 src/pages/Lead.tsx    choir lead's console
 src/pages/Family.tsx  what families see
 src/Star.tsx          the paper star and the garland, in SVG
-dev/                  offline mock of the data layer, for development only
 ```
 
 ## Design notes
@@ -108,13 +101,14 @@ The look comes from a carol night on an Indian street, not from a template. Tar 
 
 ## Honest limits and what comes next
 
-- **No sign-in yet.** Anyone with the lead link can move the round along. That is fine for one choir's WhatsApp group; the next step is Amazon Cognito sign-in for choir leads, with families still needing no account.
-- **Order is fixed.** The lead can skip and restore homes, but not reorder them mid-round. Next: let the lead move a ready family up the queue.
-- **No map.** Families see homes ahead and time, not a dot on a map. Amazon Location Service could add a route, but a live map of a youth choir's position is also a privacy question, so it would be opt in.
+- **Runs on one machine for now.** Phones on the same Wi-Fi can use it. Going public means deploying the API to AWS Lambda behind API Gateway and switching the endpoint to real DynamoDB.
+- **Polling, not push.** Pages re-read the round every 3 seconds. Fine for a choir; AppSync subscriptions would be the step up.
+- **No sign-in yet.** Anyone with the lead link can move the round along. Next: Amazon Cognito for choir leads, while families still need no account.
+- **Order is fixed.** The lead can skip and restore homes, but not reorder them mid-round.
 
 ## Built with
 
-React 19, Vite 6, TypeScript, AWS Amplify Gen 2, AWS AppSync, Amazon DynamoDB, AWS Amplify Hosting.
+React 19, Vite 6, TypeScript, Node, AWS SDK for JavaScript v3, Amazon DynamoDB, LocalStack.
 
 AI tools used, as the Winter Hacks rules ask: Claude (Anthropic) helped write code and copy. The idea, the problem and every product decision come from my own choir nights.
 
